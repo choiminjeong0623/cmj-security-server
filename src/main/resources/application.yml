@@ -1,0 +1,24 @@
+server:
+  port: 9100
+
+spring:
+  datasource:
+    url: jdbc:oracle:thin:@//oracle:1521/CMJ
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  data:
+    redis:
+      host: redis
+      port: 6379
+  ldap:
+    urls: ldaps://ad.tra.example:636     # ✅ TRA 내부망(온프레미스) AD
+    base: dc=tra,dc=example
+    username: ${AD_BIND_USER}
+    password: ${AD_BIND_PASSWORD}
+
+cmj:
+  internal-api-key: ${INTERNAL_API_KEY}
+  common-security:
+    web-filter: false            # 시큐리티 서버는 내부 API만 받으므로 공통 필터 대신 내부 키 필터 사용
+    session-idle-timeout: 30m    # ⚠️ 실제 값 미확인
+# 실패 허용 횟수·잠금 시간·MFA 허용 횟수 등은 yml이 아니라 "정책 라벨"로 관리 → 관리자 화면에서 변경 (✅ Q19)
