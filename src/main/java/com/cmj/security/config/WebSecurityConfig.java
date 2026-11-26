@@ -27,11 +27,41 @@ public class WebSecurityConfig {
      * ⚠️ 실제 내부 호출 보호 방식은 미확인. 운영에서는 네트워크 정책·mTLS를 함께 쓰는 것이 일반적.
      */
     @Bean
+    @org.springframework.core.annotation.Order(2)
     SecurityFilterChain filterChain(HttpSecurity http, @Value("${cmj.internal-api-key}") String key) throws Exception {
-        http.csrf(c -> c.disable())
+        http.securityMatcher("/internal/**")
+            .csrf(c -> c.disable())
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .authorizeHttpRequests(a -> a.requestMatchers("/internal/**").permitAll().anyRequest().denyAll())
+            .authorizeHttpRequests(a -> a.anyRequest().permitAll())
             .addFilterBefore(new InternalKeyFilter(key), UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+
+    /**
+     * 화면이 gateway를 거쳐 직접 부르는 비밀번호 API
+     *  - 재설정(로그인 전): 누구나 — ✅ 포털 앱은 로그인한 사용자만 들어갈 수 있어서 재설정은 시큐리티 서버에 둠
+     *  - 변경(로그인 후): JWT 필요 (gateway와 같은 공개키로 서명·만료 확인)
+     * 그 밖의 경로는 모두 거절
+     */
+    @Bean
+    @org.springframework.core.annotation.Order(1)
+    SecurityFilterChain passwordApiChain(HttpSecurity http) throws Exception {
+        http.securityMatcher("/api/security/**")
+            .csrf(c -> c.disable())
+            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .authorizeHttpRequests(a -> a
+                .requestMatchers("/api/security/password-reset/**").permitAll()
+                .requestMatchers("/api/security/password").authenticated()
+                .anyRequest().denyAll())
+            .oauth2ResourceServer(rs -> rs.jwt(jwt -> {}));
+        return http.build();
+    }
+
+    /** 나머지 경로는 모두 거절 */
+    @Bean
+    @org.springframework.core.annotation.Order(3)
+    SecurityFilterChain denyAllChain(HttpSecurity http) throws Exception {
+        http.csrf(c -> c.disable()).authorizeHttpRequests(a -> a.anyRequest().denyAll());
         return http.build();
     }
 

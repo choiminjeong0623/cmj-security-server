@@ -10,6 +10,11 @@ spring:
     redis:
       host: redis
       port: 6379
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://auth-server:9000/oauth2/jwks   # 비밀번호 변경 API의 JWT 확인용 (gateway와 같은 공개키)
   ldap:
     urls: ldaps://ad.cmj-choiminjeong.example:636     # ✅ 고객사 내부망(온프레미스) AD
     base: dc=cmj-choiminjeong,dc=example

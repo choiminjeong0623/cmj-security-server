@@ -39,4 +39,25 @@ public class UserRepository {
         return jdbc.query("SELECT " + COLUMNS + " FROM TB_USER WHERE USER_ID = :v",
             Map.of("v", userId), MAPPER).stream().findFirst();
     }
+
+    /**
+     * 비밀번호 재설정 본인 확인 (✅ 입력한 사용자 정보가 일치하는지 확인 — 아이디·이메일·TIN·휴대전화번호·생년월일)
+     * ⚠️ 생년월일 컬럼(BIRTH_DT)과 TIN이 없는 사용자 유형의 처리는 예시
+     */
+    public Optional<UserAccount> findForReset(String loginId, String email, String tin, String mobile, String birthDate) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM TB_USER"
+                + " WHERE LOGIN_ID = :loginId AND EMAIL = :email AND MOBILE = :mobile"
+                + "   AND NVL(TIN, '-') = NVL(:tin, '-')"
+                + "   AND BIRTH_DT = TO_DATE(:birthDate, 'YYYY-MM-DD')"
+                + "   AND STATUS = 'ACTIVE'",
+            Map.of("loginId", loginId, "email", email, "tin", tin == null ? "" : tin,
+                   "mobile", mobile, "birthDate", birthDate), MAPPER).stream().findFirst();
+    }
+
+    /** 새 비밀번호 해시 저장 — 원문은 저장하지 않음 (✅ BCrypt) */
+    public void updatePasswordHash(String userId, String newHash, String updId) {
+        jdbc.update("""
+            UPDATE TB_USER SET PASSWORD_HASH = :h, UPD_ID = :upd, UPD_DT = SYSTIMESTAMP
+             WHERE USER_ID = :u""", Map.of("h", newHash, "u", userId, "upd", updId));
+    }
 }
