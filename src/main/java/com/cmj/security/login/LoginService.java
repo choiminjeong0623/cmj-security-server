@@ -52,7 +52,7 @@ public class LoginService {
         this.sessions = sessions;
     }
 
-    public record VerifyRequest(String loginId, String password, String loginType, String mfaCode, String clientIp) {}
+    public record VerifyRequest(String loginId, String password, String loginType, String mfaCode, String clientIp, String userAgent) {}
     public record LoginResult(String userId, String userType, String sid) {}
     public record UserStatus(String userId, String userType) {}
 
@@ -61,44 +61,39 @@ public class LoginService {
         UserAccount user = ("TIN".equals(req.loginType()) ? users.findByTin(req.loginId()) : users.findByLoginId(req.loginId()))
             .orElseThrow(() -> new LoginFailedException("invalid_credentials", BAD_CREDENTIALS));
 
-        try {
-            // 2) 상태·잠금
-            if (!"ACTIVE".equals(user.status())) {
-                throw new LoginFailedException("account_disabled", "사용할 수 없는 계정입니다.");
-            }
-            state.findFailState(user.userId()).filter(LoginStateRepository.FailState::isLocked).ifPresent(s -> {
-                throw new LoginFailedException("account_locked", "로그인 실패가 많아 잠긴 계정입니다.",
-                    Map.of("unlockAtMillis", s.lockedUntil().toEpochMilli()));
-            });
-
-            // 3) 비밀번호
-            boolean passwordOk = "STAFF".equals(user.userType())
-                ? ad.authenticate(user.loginId(), req.password())
-                : user.passwordHash() != null && passwordEncoder.matches(req.password(), user.passwordHash());
-            if (!passwordOk) {
-                throw onBadPassword(user);
-            }
-
-            // 4) 인사 상태 — 비밀번호가 맞은 뒤에만
-            checkHrStatus(user);
-
-            // 5) MFA
-            if (mfa.isRequired(user)) {
-                if (req.mfaCode() == null || req.mfaCode().isBlank()) {
-                    mfa.requestCode(user);       // 항상 mfa_required 또는 mfa_resend_too_soon 예외
-                }
-                mfa.verify(user, req.mfaCode()); // 틀리면 mfa_invalid / mfa_expired / account_locked
-            }
-        } catch (LoginFailedException e) {
-            if (!e.code().startsWith("mfa_required") && !e.code().equals("mfa_resend_too_soon")) {
-                state.saveHistory(user.userId(), req.loginId(), "FAIL", e.code(), req.clientIp());
-            }
-            throw e;
+        // 2) 상태·잠금
+        if (!"ACTIVE".equals(user.status())) {
+            throw new LoginFailedException("account_disabled", "사용할 수 없는 계정입니다.");
         }
+        state.findFailState(user.userId()).filter(LoginStateRepository.FailState::isLocked).ifPresent(s -> {
+            throw new LoginFailedException("account_locked", "로그인 실패가 많아 잠긴 계정입니다.",
+                Map.of("unlockAtMillis", s.lockedUntil().toEpochMilli()));
+        });
+
+        // 3) 비밀번호
+        boolean passwordOk = "STAFF".equals(user.userType())
+            ? ad.authenticate(user.loginId(), req.password())
+            : user.passwordHash() != null && passwordEncoder.matches(req.password(), user.passwordHash());
+        if (!passwordOk) {
+            throw onBadPassword(user);
+        }
+
+        // 4) 인사 상태 — 비밀번호가 맞은 뒤에만
+        checkHrStatus(user);
+
+        // 5) MFA
+        if (mfa.isRequired(user)) {
+            if (req.mfaCode() == null || req.mfaCode().isBlank()) {
+                mfa.requestCode(user);       // 항상 mfa_required 또는 mfa_resend_too_soon 예외
+            }
+            mfa.verify(user, req.mfaCode()); // 틀리면 mfa_invalid / mfa_expired / account_locked
+        }
+        // ✅ 실패하면 위에서 예외로 끝남 — 이력은 남기지 않고 실패 횟수만 사용자 계정 컬럼에 (onBadPassword / MFA)
+        // 📘 개선안: 실패도 시간·IP·이유와 함께 남기고 같은 IP 반복 실패 알림
 
         // 6) 성공
         state.resetFailCount(user.userId());
-        state.saveHistory(user.userId(), req.loginId(), "SUCCESS", null, req.clientIp());
+        state.saveSuccessHistory(user.userId(), req.loginId(), req.clientIp(), req.userAgent()); // ✅ 성공 이력만
         String sid = sessions.start(user.userId());   // Redis 세션 생성 = 이전 세션 덮어씀(나중 로그인이 이김)
         return new LoginResult(user.userId(), user.userType(), sid);
     }

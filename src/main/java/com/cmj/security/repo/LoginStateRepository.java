@@ -10,7 +10,11 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * ✅ 로그인 실패 횟수·잠금은 DB에 저장, ✅ 로그인 이력 기록(직접 개발), 인사 상태는 배치가 옮겨 온 TB_HR_EMPLOYEE
+ * 로그인 실패 횟수·잠금과 로그인 이력.
+ * ✅ 실패는 이력 대신 사용자 계정 컬럼(TB_USER.LOGIN_FAIL_CNT)에 횟수만 남김 — 실패 이유는 저장하지 않음 (2026-11-26)
+ * ⚠️ 잠금 해제 시각을 어디에 두었는지는 미확인 → 예시로 TB_USER.LOCK_UNTIL_DT
+ * ✅ 로그인 이력(TB_LOGIN_HISTORY)은 성공할 때만, 시간·IP·브라우저 등 일반 항목 (직접 개발)
+ * 📘 개선안: 실패도 시간·IP·이유와 함께 남기고, 같은 IP에서 짧은 시간에 실패가 많으면 알림
  */
 @Repository
 public class LoginStateRepository {
@@ -28,43 +32,38 @@ public class LoginStateRepository {
     }
 
     public Optional<FailState> findFailState(String userId) {
-        return jdbc.query("SELECT FAIL_CNT, LOCKED_UNTIL FROM TB_LOGIN_FAIL WHERE USER_ID = :u", Map.of("u", userId),
+        return jdbc.query("SELECT LOGIN_FAIL_CNT, LOCK_UNTIL_DT FROM TB_USER WHERE USER_ID = :u", Map.of("u", userId),
             (rs, i) -> new FailState(rs.getInt(1),
                 rs.getTimestamp(2) == null ? null : rs.getTimestamp(2).toInstant())).stream().findFirst();
     }
 
-    /** 실패 횟수 +1 하고 새 횟수를 돌려준다 (Oracle MERGE) */
+    /** ✅ 실패 횟수 +1 (사용자 계정 컬럼) 하고 새 횟수를 돌려준다 */
     public int increaseFailCount(String userId) {
-        jdbc.update("""
-            MERGE INTO TB_LOGIN_FAIL T
-            USING (SELECT :u AS USER_ID FROM DUAL) S ON (T.USER_ID = S.USER_ID)
-            WHEN MATCHED THEN UPDATE SET T.FAIL_CNT = T.FAIL_CNT + 1, T.LAST_FAIL_DT = SYSTIMESTAMP
-            WHEN NOT MATCHED THEN INSERT (USER_ID, FAIL_CNT, LAST_FAIL_DT) VALUES (:u, 1, SYSTIMESTAMP)""",
+        jdbc.update("UPDATE TB_USER SET LOGIN_FAIL_CNT = NVL(LOGIN_FAIL_CNT, 0) + 1 WHERE USER_ID = :u",
             Map.of("u", userId));
         return findFailState(userId).map(FailState::failCount).orElse(1);
     }
 
     /** 잠금: 비밀번호 실패·MFA 실패 모두 같은 잠금을 쓴다 (✅ MFA도 "비밀번호처럼" 막음) */
     public void lock(String userId, Instant until) {
-        jdbc.update("""
-            MERGE INTO TB_LOGIN_FAIL T
-            USING (SELECT :u AS USER_ID FROM DUAL) S ON (T.USER_ID = S.USER_ID)
-            WHEN MATCHED THEN UPDATE SET T.LOCKED_UNTIL = :t
-            WHEN NOT MATCHED THEN INSERT (USER_ID, FAIL_CNT, LOCKED_UNTIL) VALUES (:u, 0, :t)""",
+        jdbc.update("UPDATE TB_USER SET LOCK_UNTIL_DT = :t WHERE USER_ID = :u",
             Map.of("t", Timestamp.from(until), "u", userId));
     }
 
+    /** 로그인 성공 시 실패 횟수 0으로, 잠금 해제 */
     public void resetFailCount(String userId) {
-        jdbc.update("DELETE FROM TB_LOGIN_FAIL WHERE USER_ID = :u", Map.of("u", userId));
+        jdbc.update("UPDATE TB_USER SET LOGIN_FAIL_CNT = 0, LOCK_UNTIL_DT = NULL WHERE USER_ID = :u",
+            Map.of("u", userId));
     }
 
-    public void saveHistory(String userId, String loginId, String result, String reason, String clientIp) {
+    /** ✅ 로그인 성공 이력만 남김 — 시간(REG_DT), IP, 브라우저(User-Agent) */
+    public void saveSuccessHistory(String userId, String loginId, String clientIp, String userAgent) {
         jdbc.update("""
-            INSERT INTO TB_LOGIN_HISTORY (HISTORY_ID, USER_ID, LOGIN_ID, RESULT, REASON, CLIENT_IP, REG_DT)
-            VALUES (SEQ_LOGIN_HISTORY.NEXTVAL, :u, :l, :r, :why, :ip, SYSTIMESTAMP)""",
+            INSERT INTO TB_LOGIN_HISTORY (HISTORY_ID, USER_ID, LOGIN_ID, CLIENT_IP, USER_AGENT, LOGIN_DT)
+            VALUES (SEQ_LOGIN_HISTORY.NEXTVAL, :u, :l, :ip, :ua, SYSTIMESTAMP)""",
             new MapSqlParameterSource()
-                .addValue("u", userId).addValue("l", loginId).addValue("r", result)
-                .addValue("why", reason).addValue("ip", clientIp));
+                .addValue("u", userId).addValue("l", loginId)
+                .addValue("ip", clientIp).addValue("ua", userAgent));
     }
 
     /** 인사 DB(MS SQL)에서 매일 현지 자정 배치로 옮겨 온 인사 상태 (✅ 직접 만든 배치) */
