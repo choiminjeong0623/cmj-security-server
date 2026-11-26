@@ -8,7 +8,7 @@ import java.util.Map;
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
 
 /**
- * ✅ TRA 직원(STAFF)은 AD 계정으로 로그인. LdapTemplate.authenticate()로 true/false를 받는 방식.
+ * ✅ cmj-choiminjeong 직원(STAFF)은 AD 계정으로 로그인. LdapTemplate.authenticate()로 true/false를 받는 방식.
  * ✅ AD 사용자 비밀번호는 우리 DB에 없음.
  */
 @Component

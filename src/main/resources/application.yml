@@ -11,8 +11,8 @@ spring:
       host: redis
       port: 6379
   ldap:
-    urls: ldaps://ad.tra.example:636     # ✅ TRA 내부망(온프레미스) AD
-    base: dc=tra,dc=example
+    urls: ldaps://ad.cmj-choiminjeong.example:636     # ✅ 고객사 내부망(온프레미스) AD
+    base: dc=cmj-choiminjeong,dc=example
     username: ${AD_BIND_USER}
     password: ${AD_BIND_PASSWORD}
 
