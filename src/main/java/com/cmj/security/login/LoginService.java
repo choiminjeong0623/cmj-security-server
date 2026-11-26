@@ -65,10 +65,7 @@ public class LoginService {
         if (!"ACTIVE".equals(user.status())) {
             throw new LoginFailedException("account_disabled", "사용할 수 없는 계정입니다.");
         }
-        state.findFailState(user.userId()).filter(LoginStateRepository.FailState::isLocked).ifPresent(s -> {
-            throw new LoginFailedException("account_locked", "로그인 실패가 많아 잠긴 계정입니다.",
-                Map.of("unlockAtMillis", s.lockedUntil().toEpochMilli()));
-        });
+        checkLock(user.userId());
 
         // 3) 비밀번호
         boolean passwordOk = "STAFF".equals(user.userType())
@@ -105,21 +102,39 @@ public class LoginService {
         if (!"ACTIVE".equals(user.status())) {
             throw new LoginFailedException("account_disabled", "사용할 수 없는 계정입니다.");
         }
-        state.findFailState(userId).filter(LoginStateRepository.FailState::isLocked).ifPresent(s -> {
-            throw new LoginFailedException("account_locked", "잠긴 계정입니다.",
-                Map.of("unlockAtMillis", s.lockedUntil().toEpochMilli()));
-        });
+        checkLock(userId);
         checkHrStatus(user);
         return new UserStatus(user.userId(), user.userType());
     }
 
-    /** 실패 횟수 +1 → 허용 횟수(정책 라벨) 이상이면 잠금, 아니면 남은 횟수 안내 */
+    /**
+     * 잠금 확인 (✅ 2026-11-26)
+     *  - 실패 횟수 >= 허용 횟수(LOGIN_MAX_FAIL) 이고 지금 < 마지막 실패 시각 + 잠금 시간(LOGIN_LOCK_MINUTES, 30분) → 잠김
+     *    → 해제 시각을 계산해 화면에 "해제까지 남은 시간" 안내 (✅ Q18)
+     *  - 허용 횟수는 넘었지만 30분이 지났으면 → 자동 해제: UPDATE로 실패 횟수 0, 이어서 정상 진행
+     *  - 30분은 라벨로 관리해 관리자가 화면에서 변경 (✅)
+     */
+    private void checkLock(String userId) {
+        int max = policy.getInt(LOGIN_MAX_FAIL, 5);
+        int minutes = policy.getInt(LOGIN_LOCK_MINUTES, 30);
+        state.findFailState(userId).ifPresent(s -> {
+            s.lockedUntil(max, minutes).ifPresent(until -> {
+                throw new LoginFailedException("account_locked", "로그인 실패가 많아 잠긴 계정입니다.",
+                    Map.of("unlockAtMillis", until.toEpochMilli()));
+            });
+            if (s.lockExpired(max, minutes)) {
+                state.resetFailCount(userId);
+            }
+        });
+    }
+
+    /** ✅ 실패한 순간 실패 횟수 +1·실패 시각 저장 → 허용 횟수(정책 라벨) 이상이면 잠김 안내, 아니면 남은 횟수 안내 */
     private LoginFailedException onBadPassword(UserAccount user) {
         int max = policy.getInt(LOGIN_MAX_FAIL, 5);
         int count = state.increaseFailCount(user.userId());
         if (count >= max) {
+            // 잠금 시각을 따로 저장하지 않음 — 방금 저장한 실패 시각 + 잠금 시간(라벨)이 곧 해제 시각 (✅ 2026-11-26)
             Instant unlockAt = Instant.now().plus(Duration.ofMinutes(policy.getInt(LOGIN_LOCK_MINUTES, 30)));
-            state.lock(user.userId(), unlockAt);
             return new LoginFailedException("account_locked", "로그인 실패가 많아 계정이 잠겼습니다.",
                 Map.of("unlockAtMillis", unlockAt.toEpochMilli()));
         }

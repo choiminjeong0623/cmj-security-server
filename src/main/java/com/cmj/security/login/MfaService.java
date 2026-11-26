@@ -90,8 +90,9 @@ public class MfaService {
         int failed = mfaCodes.increaseFailCount(user.userId());
         if (failed >= max) {                 // ✅ 비밀번호처럼 로그인을 막음 (무차별 대입 방지)
             mfaCodes.delete(user.userId());
+            // ⚠️ 예시: 비밀번호 실패와 같은 컬럼(실패 횟수·실패 시각)으로 잠금 → 30분(라벨) 뒤 자동 해제
+            loginState.markLockedNow(user.userId(), policy.getInt(LOGIN_MAX_FAIL, 5));
             Instant unlockAt = Instant.now().plus(Duration.ofMinutes(policy.getInt(LOGIN_LOCK_MINUTES, 30)));
-            loginState.lock(user.userId(), unlockAt);
             throw new LoginFailedException("account_locked", "인증번호를 여러 번 틀려 계정이 잠겼습니다.",
                 Map.of("unlockAtMillis", unlockAt.toEpochMilli()));
         }
